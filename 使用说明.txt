@@ -1,0 +1,33 @@
+MyASUS × Google AI 資格 一鍵助手 — 使用說明
+================================================
+
+【前提】
+1. Windows 10/11
+2. 已裝 Microsoft Store 版「MyASUS」，並且**登录过一次**（登录态会被复用）
+3. 网络能访问 asus.com（香港节点更稳）
+
+【用法】
+双击 MyASUS_GoogleAI_Helper.exe
+  會提示：请输入要查资格的 15 位序號
+  · 直接回车 = 只切地区，用本机序號查（自己机器本来就符合机型时用这个）
+  · 输入别人机器的序號 = 脚本会把它注入进 MyASUS 内存，用那个序號去查
+
+脚本自动完成：
+  1) 把 MyASUS 地区切成 HK（备份原值到 crm_config.json.bak）
+  2) 重启 MyASUS，等自动登录
+  3) 设置 → 语言 → 中文 / 香港（这一步必须做，否则接口报 JSON 无效、永远拿不到结果）
+  4) 使用者中心 → 優惠券
+  5) 从 AsusApi 日志里读 QueryGoProValidate 的 Result
+
+【结果怎么看】
+  Result 0 / 1  → 有资格，去 App 里点领券
+  Result 2      → 没资格：这个序號已被别人注册过，或不在活动机型名单
+  没取到 Result → 多半是没登录完成 / 语言没切成香港，重跑一次
+
+【注意】
+· 内存注入有概率让 MyASUS 崩（.NET 运行时拒绝字符串改写）。脚本检测到崩溃会自动重启 App
+  并降级为「不注入」继续跑，这时会明确告诉你：本次 Result 是【本机序號】的结果，不代表你输入的序號。
+· 注入只在本次 App 运行期间有效，App 重启就恢复真值。
+· 还原地区：MyASUS_GoogleAI_Helper.exe --restore
+· 报告：%LOCALAPPDATA%\MyASUS-GoogleAI-OneClick\report.txt
+· 机型名单（687 款）：https://dlcdnwebimgs.asus.com/files/media/202607/19800b40-fe82-4c4d-b0c7-96b2e9af5ff9/model.json
