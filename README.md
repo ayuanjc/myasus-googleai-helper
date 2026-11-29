@@ -1,5 +1,10 @@
 # MyASUS × Google AI 資格一鍵助手
 
+> **適用範圍聲明**：本工具僅適用於 **ASUS（華碩）主板 / 華碩整機**，且該機器已安裝並登入 Microsoft Store 版 MyASUS。
+> MyASUS 讀設備資訊依賴 ASUS System Control Interface 驅動與 ASUSTeK WMI/ACPI 接口，非華碩硬件取不到序號與機型，
+> 工具會在第一步（找不到 MyASUS 包）直接退出。支援 ASUS 筆記本、ASUS 台式整機、ASUS 主板自裝機；
+> 不支援其他品牌整機/主板、虛擬機、未裝 MyASUS 的環境，也不提供任何繞過廠商校驗的手段。
+
 華碩 2026 年「買指定筆記本送 Google AI Pro / Google AI Plus」活動，兌換入口只存在於 MyASUS 客戶端的
 「使用者中心 → 會員專屬優惠券」裡，而且必須同時滿足三個條件才會真的發出資格查詢：
 
