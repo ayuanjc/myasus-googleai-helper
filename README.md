@@ -67,6 +67,85 @@ python asus_googleai_oneclick.py --restore        # 還原地區設定
   腳本檢測到進程消失會自動重啟 App 並降級為「不注入」繼續跑，同時明確告訴你：這次的 Result 只代表本機序號。
 * 注入只在本次 App 運行期間有效，App 重啟即恢復真值。
 
+## 序號長度不一致怎麼辦
+
+先講結論：**不需要變長注入**。華碩整機序號基本都是 15 位，挑一個同為 15 位、且機型在活動名單內的序號，
+就能全程等長替換，零風險。
+
+### 為什麼等長是安全的
+
+.NET 的 `System.String` 對象佈局是固定的：
+
+```
+[0..7]   MethodTable*
+[8..11]  length (int32)
+[12..]   chars (UTF-16LE) + 結尾 \0\0
+```
+
+對象的分配大小由 `length` 當場決定，`chars` 內聯在對象頭之後，不指向外部緩衝區。所以等長替換只改 `chars` 那段，
+`length`、MethodTable、對象大小全都不動 —— 任何指向它的引用都還有效，GC 也感知不到。這是腳本裡
+`SAFE_MODE=True`（空格補齊、絕不改長度頭）的原理。
+
+### 為什麼變長會崩
+
+長度一變，`length` 欄位和對象大小都變，舊對象無法原地擴容，只能新建一個對象，再把全內存裡所有指向舊對象的
+指針改成新地址。問題是指針散落在：
+
+* 線程棧與寄存器裡的 JIT 棧根表（GC 用精確表掃描，要逐線程逐幀識別）
+* 託管堆對象字段、數組元素
+* GC Handle 表（靜態字段的 handle）
+* 非託管緩存、interop 封送緩衝
+
+盲改任何一個位置（一個恰好等於舊地址的整數、長度欄位、結構體成員）就是 `clr.dll 0xc0000005`。實測本項目
+的變長重定向腳本 `hits=74 / relinked=0 / failed=18`，之後進程反覆崩潰，事件查看器記錄：
+
+```
+AsusMyASUS.exe 3.0.0.0 / clr.dll 4.8.9300.0 / 0xc0000005
+.NET Runtime：由於 .NET 運行時中出現內部錯誤，進程終止 … 退出代碼為 80131506
+```
+這是 CLR 自身崩潰，不是可捕獲的異常。正確的變長做法是「主動構造對象給調用方」而不是改已有引用，
+例如 Frida hook JIT 後的方法入口、在託管堆裡 new 一個 String 返回 —— 成本約等於自建一套 CLR 注入框架，不划算。
+
+### 機型名也要一起換
+
+服務端看的是 `SN + model` 這一組。本機 model 是 `G615LM`（6 字符），所以目標機型名必須也是 6 字符，
+否則 model 自身也要變長替換：
+
+| 目標機型 | model 長度 | 能否等長替換 |
+|---|---|---|
+| G615LW / G615LR / G635LX / G815LW / G835LX … | 6 字符 | ✅ SN 與 model 全等長 |
+| FA608FP / FA608FM … | 7 字符 | ❌ model 要多 1 字符，回到變長問題 |
+
+合格名單裡 6 字符的 Pro 檔機型共 30 款：
+
+```
+G614FH G614FM G614FP G614FR G614PH G614PM G614PP G614PR G614PW
+G615JH G615LH G615LM G615LP G615LR G615LW
+G635LR G635LW G635LX
+G814FM G814FP G814PH G814PM G814PP
+G815LM G815LP G815LR G815LW
+G835LR G835LW G835LX
+```
+
+找任意一台這些機型的真機序號（15 位），SN 與 model 一起等長注入即可。
+
+### 第三條路：根本不改內存
+
+日誌裡出現過帶序號的明文請求名：`gsmProductInfoBySys-T5NRKD030977209`，說明序號會拼進 URL。
+於是也可以走鏈路層：用 mihomo 的 `hosts:` 把該域名映射到 `127.0.0.1`（mihomo 是用戶級進程，不需要管理員），
+本地起 HTTPS 服務、用**用戶級根證書**簽發（`certutil -addstore -user Root` 就行），直接返回偽造 JSON ——
+序號長度隨便寫，根本不進 App 內存。代價是要復刻接口的 AES-GCM 加密與 RSA 公鑰封裝
+（`EncryptWithAesGcm`、`RsaPublicKeyPem`），工程量比注入大。
+
+### 腳本裡的那一行
+
+```python
+if target != real_sn and len(target) != len(real_sn):
+    log("⚠ 長度和本機序號不一致，內存注入只能等長覆蓋，這次跳過注入。")
+```
+
+這就是唯一的長度限制。把 model 也納入等長替換（`RULES` 裡加一條 `("G615LM", "G615LW")`）即可開通同長度機型。
+
 ## 環境
 
 * Windows 10/11
