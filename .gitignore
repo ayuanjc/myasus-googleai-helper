@@ -7,6 +7,9 @@ backup/
 *.log
 *.log.old
 activation_link_*.txt
+redeem.stop
+redeem_worker.log
+redeem_loop_generated.ps1
 ticket.txt
 REDEEM_RESULT.txt
 __pycache__/

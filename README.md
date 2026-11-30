@@ -19,6 +19,7 @@
 | `asus_googleai_oneclick.py` | 一鍵腳本：切地區 → 重啟 App → 導航到優惠券 → 讀日誌出 Result。注入交給下面的引擎 |
 | `device_inject.py` | **注入引擎 v2**：定位 `UserCenterPluginModel`，換 `CurrentDeviceSN / CurrentDeviceModel` 的引用指針，持續校準 |
 | `myasus_protocol.py` | 協議客戶端：直接調 `ActivityList` 查券類型（Pro/Plus），可選 `Member/Token` 與 `Redeem` |
+| `redeem_worker.py` | 兌換 worker：循環點 Redeem → 填 Check Number → 等結果 → 抓激活鏈接存檔 |
 | `kv_extract.example.json` | 協議客戶端要用的 KVBox 模板；真實檔案叫 `kv_extract.json`，`.gitignore` 已擋住 |
 
 ## 用法
@@ -185,6 +186,41 @@ HTTP `429` = `Member/Token` 限流，停 10–30 分鐘或換節點。
 成功文案正則：`successful|Success!|Redeem code|redeem code|Congratulations|Open Google|Redemption complete`；
 失敗文案：`Redemption failed|backend|Error message|Please try again`。
 兌換成功後客戶端會把 Google 兌換鏈接放進剪貼板，想抓就讀 `Get-Clipboard`，存成 `activation_link_<SN>.txt`。
+
+## 兌換 worker
+
+`redeem_worker.py` 把「點 Redeem → 填 Check Number → 提交 → 等結果 → 抓激活鏈接」跑成循環，券到手就落盤。
+
+```bash
+python redeem_worker.py --cn FLD7 --sn T9NRCX05C44038B --model FA608PM
+python redeem_worker.py --cn FLD7 --sn XXX --attempts 20 --interval 0.3
+python redeem_worker.py --cn FLD7 --sn XXX --dry-run   # 只確認 RedeemItemButton 在，不點
+python redeem_worker.py --cn FLD7 --ps1-only           # 只吐出 ps1，自己改
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--cn` | Check Number，4 位字母數字（必填） |
+| `--sn` | 注入的目標 SN，同時用來命名激活鏈接文件 |
+| `--model` / `--model-override` | 原樣傳給注入引擎 |
+| `--attempts` | 0 = 無限，默認 0 |
+| `--interval` | 兩輪之間間隔秒，默認 0.3 |
+| `--submit-delay` | 填完 CN 到點提交的等待，默認 0.8 |
+| `--dry-run` | 只找控件不點，用來確認 UI 沒改版 |
+| `--no-engine` | 不自動起 `device_inject watch`（已經在別處跑著時用） |
+| `--ps1-only` | 只生成 `redeem_loop_generated.ps1`，不執行 |
+
+流程：
+
+1. 檢查 `AsusMyASUS.exe` 是否在跑，不在直接退出（退出碼 3）
+2. 起 `device_inject.py watch --sn ... --quiet` 守住字段（`--no-engine` 可關）
+3. 生成帶 BOM 的臨時 `.ps1` 並執行，逐行轉發日誌到 `redeem_worker.log`
+4. 命中成功文案 → 讀剪貼板 → `activation_link_<SN>.txt` → 打印 `ACTIVATION_LINK=...` → 退出碼 0
+5. Ctrl+C → 寫 `redeem.stop`，當前一輪結束後退出，並清掉臨時 ps1
+
+為什麼是 PowerShell 不是純 Python：控件樹要走 UI Automation，PowerShell 自帶 `UIAutomationClient` / `UIAutomationTypes` 兩套程序集，不用裝 pywin32 / comtypes；Python 只管參數、進程、注入守護和落盤。
+
+失敗基本是三類：券已鎖（`redeem_state=3`）、CN 不對、機型不在名單（Result 11 / 23）。日誌裡 `attempt N: failed: ...` 後面就是彈窗原文。
 
 ## 常見坑
 

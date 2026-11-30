@@ -68,6 +68,24 @@ MyASUS × Google AI 資格助手 — 使用說明
   Gemini_AI_Pro    → Google AI Pro（5TB，US$19.99/月）
   Google_AI_Plus   → Google AI Plus（400GB，US$4.99/月）
 
+【兌換 worker（自動點 Redeem）】
+  python redeem_worker.py --cn FLD7 --sn 目標序號 --model 機型
+  python redeem_worker.py --cn FLD7 --sn 目標序號 --attempts 20 --interval 0.3
+  python redeem_worker.py --cn FLD7 --sn 目標序號 --dry-run     只確認按鈕在，不點
+  python redeem_worker.py --cn FLD7 --ps1-only                  只生成 ps1，自己改
+
+  它做的事：
+    1) 確認 AsusMyASUS.exe 在跑（不在就退出）
+    2) 起 device_inject.py watch 守住字段（--no-engine 可關）
+    3) 循環：導航到券頁 → 點 RedeemItemButton → 填 CnTF → 點 SubmitBtn
+       → 等彈窗（成功文案 successful / Success! / Redeem code / Congratulations / Open Google）
+    4) 成功後讀剪貼板裡的 Google 鏈接 → activation_link_<SN>.txt，並打印 ACTIVATION_LINK=
+    Ctrl+C 寫 redeem.stop，當前一輪跑完就停
+
+  參數：--cn（必填 4 位）、--sn、--model、--model-override、--attempts（0=無限）、
+        --interval（默認 0.3）、--submit-delay（默認 0.8）、--dry-run、--no-engine、--ps1-only
+  日誌：redeem_worker.log（同目錄），全程一個文件，失敗彈窗原文也在裡面
+
 【常见坑】
   · 券页一直「There are no events or coupons available」：App 新建了 SN 为空串的实例。
     先跑 device_inject.py probe 确认能看到字段块，再在 App 里重点一次「會員專屬優惠券」。
