@@ -330,7 +330,12 @@ def write(h, addr, data):
 
 
 def patch_once(pid, old, new):
-    """等长覆盖 .NET string；返回 (发现数, 写入数, 提示)"""
+    """
+    旧方案（v1）：等长覆盖现成的 .NET String 对象。
+
+    只保留作对照：它要求 len(old)==len(new)，且目标字符串必须已经在堆里出现过。
+    v2 由 device_inject.py 接管 —— 换个引用指针，长度随便，不需要堆里已有该字符串。
+    """
     if len(old) != len(new):
         return 0, 0, "长度不一致(%d vs %d) 跳过" % (len(old), len(new))
     h = open_proc(pid)
@@ -374,50 +379,64 @@ def patch_once(pid, old, new):
 
 
 class Guard(threading.Thread):
-    """跟随 MyASUS 进程，按节奏持续保持注入"""
+    """
+    跟随 MyASUS 进程，用 device_inject 引擎（v2）持续保持注入。
 
-    def __init__(self, old, new, duration=0):
+    v2 做的事：不等长、不改内容，只把 UserCenterPluginModel 里
+    CurrentDeviceSN / CurrentDeviceModel 两个引用字段指向新构造的 .NET String 对象。
+    目标字符串由 VirtualAllocEx 在目标进程里现造，任意长度都行。
+    """
+
+    def __init__(self, sn, model="", model_override="", duration=0):
         super().__init__(daemon=True)
-        self.old, self.new, self.duration = old, new, duration
+        self.sn = sn
+        self.model = model
+        self.model_override = model_override
+        self.duration = duration
         self.stop_flag = threading.Event()
-        self.state = {}
-        self.summary = {}
-        self.total_done = 0
+        self.patched = False
+
+    def _ns(self):
+        import argparse
+        return argparse.Namespace(
+            sn=self.sn, model=self.model, model_override=self.model_override,
+            discover_models="", interval=0.05,
+            duration=self.duration, pid=0, exe=EXE_NAME, launch=False,
+            quiet=True, wait=120,
+        )
 
     def run(self):
-        t0 = time.time()
-        if not self.old:
+        if not self.sn:
             log("守护：未指定注入序號，跳过内存注入")
             return
-        burst = [1, 2, 3, 5, 8, 13, 21, 34, 55, 90, 140]
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import device_inject as di
+        except Exception as e:
+            log("守护：加载 device_inject.py 失败 %r（把它放在脚本同目录）" % (e,))
+            return
+        di.setup_logging(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                      "inject.log"), quiet=True)
+        ns = self._ns()
+        models = di.collect_models(ns)
+        log("守护：注入序號 %s，机型锚点 %r" % (self.sn, models))
+        t0 = time.time()
+        deadline = (t0 + self.duration) if self.duration else None
         while not self.stop_flag.is_set():
-            if self.duration and time.time() - t0 > self.duration:
+            if deadline and time.time() > deadline:
                 log("守护：到时退出")
                 return
+            pids = di.find_pids(EXE_NAME)
+            if not pids:
+                time.sleep(1.5)
+                continue
+            self.patched = True
             try:
-                pids = set(find_pids())
-                for pid in list(self.state):
-                    if pid not in pids:
-                        self.state.pop(pid, None)
-                for pid in pids:
-                    st = self.state.get(pid)
-                    if st is None:
-                        st = {"i": 0, "due": time.time(), "done": 0}
-                        self.state[pid] = st
-                        log("发现 %s (PID %d)，开始注入" % (EXE_NAME, pid))
-                    if time.time() >= st["due"]:
-                        n, ok, note = patch_once(pid, self.old, self.new)
-                        st["done"] += ok
-                        self.total_done += ok
-                        st["i"] += 1
-                        if ok:
-                            log("PID %d 注入 %d/%d" % (pid, ok, n))
-                        elif n and note:
-                            log("PID %d %s" % (pid, note))
-                        st["due"] = time.time() + (burst[st["i"] - 1] if st["i"] <= len(burst) else 15)
+                di.run_for_pid(pids[0], ns, models, deadline, True,
+                               lambda: self.stop_flag.is_set())
             except Exception as e:
                 log("守护异常：%r" % (e,))
-            time.sleep(0.5)
+            time.sleep(1.0)
 
 
 # ------------------------------ 界面自动化 ------------------------------
@@ -521,6 +540,9 @@ $o += 'uc=' + (Click-Pat '使用者中心|User Center')
 Start-Sleep -Seconds 6
 $o += 'coupon=' + (Click-Pat '優惠券|Coupon')
 Start-Sleep -Seconds 13
+# 注入是持续校准的：再刷一次券页，让客户端用注入后的 SN/机型重新请求
+$o += 'refresh=' + (Click-Pat '優惠券|Coupon|Member exclusive coupons')
+Start-Sleep -Seconds 9
 $hits=@()
 foreach($e in (All-El)){
   $nm=$e.Current.Name
@@ -625,12 +647,15 @@ def main():
 
     argv = sys.argv[1:]
     sn_arg = None
+    model_override = ""
     no_inject = "--no-inject" in argv
     restore = "--restore" in argv
     dur = 0
     for i, a in enumerate(argv):
         if a == "--sn" and i + 1 < len(argv):
             sn_arg = argv[i + 1]
+        if a == "--model" and i + 1 < len(argv):
+            model_override = argv[i + 1].strip().upper()
         if a == "--watch" and i + 1 < len(argv):
             try:
                 dur = int(argv[i + 1])
@@ -677,11 +702,10 @@ def main():
             return 2
 
     log("目标序號：%s（%d 位）" % (target, len(target)))
-    if target != real_sn and len(target) != len(real_sn):
-        log("⚠ 长度和本机序號不一致（%d vs %d），内存注入只能等长覆盖，这次跳过注入。"
-            % (len(target), len(real_sn)))
-        log("  找一台同长度机型（华硕整机序號多为 15 位）的序號再试。")
-        target = ""
+    if model_override:
+        log("同时把机型改成：%s" % model_override)
+    if target != real_sn:
+        log("注入方式：v2 引擎现造字符串对象 + 换引用指针 —— 长度不必和本机一致。")
 
     kill_app()
     for _ in range(12):
@@ -707,7 +731,7 @@ def main():
 
     log("等待 MyASUS 完成启动与自动登录（约 12 秒）…")
     time.sleep(12)
-    guard = Guard(real_sn if target else "", target, dur)
+    guard = Guard(target, model, model_override, dur)
     if target:
         guard.start()
         time.sleep(5)
@@ -753,8 +777,8 @@ def main():
     except Exception:
         pass
 
-    if target and guard.total_done:
-        log("内存注入共写入 %d 处（仅本次 App 运行期间有效）" % guard.total_done)
+    if target:
+        log("内存注入守护已跑（细节见 inject.log）；改动只在 MyASUS 进程内存，重启即恢复。")
     if inject_failed:
         log("⚠ 本次注入没成功：上面这个 Result 是【本机序號】的结果，不能代表你输入的序號。")
     guard.stop_flag.set()

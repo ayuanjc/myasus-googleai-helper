@@ -1,36 +1,25 @@
-# MyASUS × Google AI 資格一鍵助手
+# MyASUS × Google AI 資格助手
 
-> **適用範圍聲明**：本工具僅適用於 **ASUS（華碩）主板 / 華碩整機**，且該機器已安裝並登入 Microsoft Store 版 MyASUS。
+> **適用範圍**：本工具只用於 **ASUS（華碩）主板 / 華碩整機**，且已安裝並登入 Microsoft Store 版 MyASUS。
 > MyASUS 讀設備資訊依賴 ASUS System Control Interface 驅動與 ASUSTeK WMI/ACPI 接口，非華碩硬件取不到序號與機型，
-> 工具會在第一步（找不到 MyASUS 包）直接退出。支援 ASUS 筆記本、ASUS 台式整機、ASUS 主板自裝機；
-> 不支援其他品牌整機/主板、虛擬機、未裝 MyASUS 的環境，也不提供任何繞過廠商校驗的手段。
+> 工具會在第一步（找不到 MyASUS 包）直接退出。支援 ASUS 筆記本、ASUS 台式整機、ASUS 主板自裝機。
 
-華碩 2026 年「買指定筆記本送 Google AI Pro / Google AI Plus」活動，兌換入口只存在於 MyASUS 客戶端的
+華碩 2026 年「買指定筆記本送 Google AI Pro / Google AI Plus」的兌換入口只存在於 MyASUS 客戶端的
 「使用者中心 → 會員專屬優惠券」裡，而且必須同時滿足三個條件才會真的發出資格查詢：
 
 1. **客戶端地區 = HK/國際版** — 國行安裝默認 `crm_config.json` 是 `"region":"CN"`
 2. **介面語言 = 繁體中文（香港）** — 否則 `RegionCode` 取到 `en`，`GetPromotion` 直接 NullReference，
-   `GoProValidate` 返回空 body，日誌只寫 `JSON 字符串無效`，看起來像「沒券」
+   `GoProValidate` 返回空 body，日誌只寫「JSON 字符串無效」，看起來像「沒券」
 3. **已登入華碩帳號** — 未登入時同一個接口也是空響應
 
-滿足後客戶端才會調 `AsusApi.Api.Redeem.GoProValidate`，服務端回業務碼：
+## 元件
 
-| Result | 含義 |
+| 檔案 | 作用 |
 |---|---|
-| 0 / 1 | 有資格，去 App 點領券 |
-| 2 | 無資格：序號已被人註冊過，或機型不在活動名單 |
-
-本項目把這三步串成一條命令，並從 `AsusApi_*.log` 裡把業務碼讀出來。
-
-## 為什麼會有 Result 2
-
-華碩活動條款（FAQ 1057238）寫得很死：
-
-> Each eligible product (identified by its serial number) entitles the User to one (1) Offer redemption,
-> and only one (1) Offer may be claimed per product, **on a first-registered basis**.
-
-也就是一機一券、先註冊先得、以序號為準不認人。所以國行機器把地區切到 HK 之後，只要該序號不在投放範圍
-就是 2；同一台機器被別的帳號先綁過，也是 2。
+| `asus_googleai_oneclick.py` | 一鍵腳本：切地區 → 重啟 App → 導航到優惠券 → 讀日誌出 Result。注入交給下面的引擎 |
+| `device_inject.py` | **注入引擎 v2**：定位 `UserCenterPluginModel`，換 `CurrentDeviceSN / CurrentDeviceModel` 的引用指針，持續校準 |
+| `myasus_protocol.py` | 協議客戶端：直接調 `ActivityList` 查券類型（Pro/Plus），可選 `Member/Token` 與 `Redeem` |
+| `kv_extract.example.json` | 協議客戶端要用的 KVBox 模板；真實檔案叫 `kv_extract.json`，`.gitignore` 已擋住 |
 
 ## 用法
 
@@ -46,118 +35,194 @@
 ### 方式二：源碼
 
 ```bash
-python asus_googleai_oneclick.py                 # 互動輸入序號
+python asus_googleai_oneclick.py                    # 互動輸入序號
 python asus_googleai_oneclick.py --sn T9NRCX05C44038B --watch 60
-python asus_googleai_oneclick.py --no-inject      # 只切地區，用本機序號查
-python asus_googleai_oneclick.py --restore        # 還原地區設定
+python asus_googleai_oneclick.py --sn T9NRCX05C44038B --model FA608PM   # SN 與機型一起換
+python asus_googleai_oneclick.py --no-inject         # 只切地區，用本機序號查
+python asus_googleai_oneclick.py --restore           # 還原地區設定
 ```
 
-腳本會自動完成：關掉 MyASUS → 改 `crm_config.json` 的 `region` 為 `HK`（原檔備份為 `.bak`）→ 重啟 App
-→ 等自動登入 → 設定裡把語言切成「中文 / 香港」→ 點進 使用者中心 → 優惠券 → 讀日誌裡的 Result。
+### 只跑注入引擎
 
-報告寫在 `%LOCALAPPDATA%\MyASUS-GoogleAI-OneClick\report.txt`。
-
-## 換序號是怎麼做的
-
-`--sn` 走的是記憶體等長覆蓋：掃描 MyASUS 進程私有堆，只改「字串長度頭 = 目標長度」且內容等於本機序號的
-.NET string，絕不動長度欄位。限制與風險：
-
-* 只能等長替換（華碩整機序號多為 15 位，換同長度機型最穩）
-* 改寫 interned string 有機率被 CLR 判定堆損壞 → `clr.dll 0xc0000005` / 退出碼 `80131506`。
-  腳本檢測到進程消失會自動重啟 App 並降級為「不注入」繼續跑，同時明確告訴你：這次的 Result 只代表本機序號。
-* 注入只在本次 App 運行期間有效，App 重啟即恢復真值。
-
-## 序號長度不一致怎麼辦
-
-先講結論：**不需要變長注入**。華碩整機序號基本都是 15 位，挑一個同為 15 位、且機型在活動名單內的序號，
-就能全程等長替換，零風險。
-
-### 為什麼等長是安全的
-
-.NET 的 `System.String` 對象佈局是固定的：
-
-```
-[0..7]   MethodTable*
-[8..11]  length (int32)
-[12..]   chars (UTF-16LE) + 結尾 \0\0
+```bash
+python device_inject.py probe                        # 只看：字段在哪、現在填的是什麼
+python device_inject.py patch --sn T9NRCX05C44038B  # 寫一次 + 讀回驗證
+python device_inject.py watch --sn T9NRCX05C44038B --model-override FA608PM --duration 1800
+python device_inject.py models --discover-models "FA608PM,GM5HG0A,FX608JMR"
 ```
 
-對象的分配大小由 `length` 當場決定，`chars` 內聯在對象頭之後，不指向外部緩衝區。所以等長替換只改 `chars` 那段，
-`length`、MethodTable、對象大小全都不動 —— 任何指向它的引用都還有效，GC 也感知不到。這是腳本裡
-`SAFE_MODE=True`（空格補齊、絕不改長度頭）的原理。
+引擎需要管理員權限（要跨完整性級別讀寫 `AsusMyASUS.exe`）。App 沒跑時加 `--launch`。
 
-### 為什麼變長會崩
+### 協議探針（不裝 App、不點 UI）
 
-長度一變，`length` 欄位和對象大小都變，舊對象無法原地擴容，只能新建一個對象，再把全內存裡所有指向舊對象的
-指針改成新地址。問題是指針散落在：
+```bash
+python myasus_protocol.py probe --sn T9NRCX05C44038B --model FA608PM --proxy http://127.0.0.1:7897
+python myasus_protocol.py content --event Gemini_AI_Pro   # 拉官方活動 Content.jwt 看條款與名單
+```
 
-* 線程棧與寄存器裡的 JIT 棧根表（GC 用精確表掃描，要逐線程逐幀識別）
-* 託管堆對象字段、數組元素
-* GC Handle 表（靜態字段的 handle）
-* 非託管緩存、interop 封送緩衝
+需要 `requests` + `cryptography`，以及 `kv_extract.json`（見文末）。
 
-盲改任何一個位置（一個恰好等於舊地址的整數、長度欄位、結構體成員）就是 `clr.dll 0xc0000005`。實測本項目
-的變長重定向腳本 `hits=74 / relinked=0 / failed=18`，之後進程反覆崩潰，事件查看器記錄：
+## 換序號是怎麼做的（v2）
+
+### 一句話
+
+不動任何字符串，只改 `UserCenterPluginModel` 裡兩個引用欄位的 **8 字節指針**，讓它指向一個新造的合法 .NET String：
+
+```
+寫入前： CurrentDeviceSN  ->  "本機真實 SN 字符串對象"
+寫入後： CurrentDeviceSN  ->  "目標 SN 字符串對象"（現造，長度隨意）
+```
+
+### 為什麼不能改內容
+
+.NET x64 的 `System.String` 佈局：
+
+```
+[0x00..0x07]  MethodTable*
+[0x08..0x0B]  length (int32)
+[0x0C..]      chars (UTF-16LE) + \0\0
+```
+
+兩條老路都走不通：
+
+| 做法 | 結果 |
+|---|---|
+| 改字符內容 + 空格補齊 | 只能等長；服務端按整串比對，短了就是無效值 → `Result 11` |
+| 改字符內容 + 改長度頭 | 對象邏輯尺寸變小，GC 沿對象鏈遍歷時算錯下一個對象地址 → `clr.dll 0xc0000005`，退出碼 `80131506` |
+
+實測記錄（改長度頭版本）：`hits=74 / relinked=0 / failed=18`，之後進程反覆崩潰，事件檢視器：
 
 ```
 AsusMyASUS.exe 3.0.0.0 / clr.dll 4.8.9300.0 / 0xc0000005
 .NET Runtime：由於 .NET 運行時中出現內部錯誤，進程終止 … 退出代碼為 80131506
 ```
-這是 CLR 自身崩潰，不是可捕獲的異常。正確的變長做法是「主動構造對象給調用方」而不是改已有引用，
-例如 Frida hook JIT 後的方法入口、在託管堆裡 new 一個 String 返回 —— 成本約等於自建一套 CLR 注入框架，不划算。
 
-### 機型名也要一起換
+這是 CLR 自身崩潰，不是可捕獲的異常。
 
-服務端看的是 `SN + model` 這一組。本機 model 是 `G615LM`（6 字符），所以目標機型名必須也是 6 字符，
-否則 model 自身也要變長替換：
+### v2 的做法：現造對象，只換指針
 
-| 目標機型 | model 長度 | 能否等長替換 |
+1. `VirtualAllocEx` 在目標進程分配一塊內存（默認 0x100 字節）；
+2. 手工寫一個合法 String 對象：MethodTable 從同進程裡已有的同類字符串對象借（必須指向 `MEM_IMAGE` 區的真實類型表），
+   然後寫 `length` 和 `chars`，長度與實際字符數一致；
+3. 把 `CurrentDeviceSN` 欄位的 8 字節換成這個新對象的地址。
+
+對象本身合法、引用只有一個、GC 完全感知不到差異 —— **長度問題就此消失**，任意長度的 SN、任意長度的機型名都能用。
+
+### 字段怎麼定位
+
+`UserCenterPluginModel` 裡 `CurrentDeviceSN`、`CurrentDeviceCN`、`CurrentDeviceModel` 是相鄰聲明的，形成六元組：
+
+```
+[SN][CN][Model][+8][+16][+24]     每個槽都是 String 引用
+```
+
+用「App 當前顯示的機型名」當錨點：
+
+1. 全內存找 content == 機型的合法 String 對象（MethodTable 必須落在映像區、length 必須等於字符數）；
+2. 全內存搜「值等於該對象基址」的 8 字節對齊槽 → 候選 Model 槽；
+3. 校驗 Model 槽前後：`-16` 是 SN 槽、`-8` 是 CN 槽（CN 必須是空串），`+8/+16/+24` 也都是同 MethodTable 的 String；
+4. 通過校驗的 `-16` 就是 CurrentDeviceSN 字段地址。
+
+刻意不用「長得像 SN 的字符串」做泛判定 —— 那會把 `Project = "MyASUS"` 之類誤認成 SN 欄位。
+
+### 為什麼要一直守著
+
+MyASUS 進入使用者中心時可能**新建**一個 `UserCenterPluginModel`（SN 是空串），或者把字段重置回本機值。
+所以引擎不是寫一次就走，而是默認每 20ms 校準一次（`--interval`），並且把所有發現的實例全部寫入。
+
+券頁顯示「There are no events or coupons available」時：先確認 `device_inject.py probe` 能看到字段塊，再在 App 裡重新點一次
+「會員專屬優惠券」讓它重新請求。
+
+### 邊界
+
+* 改動只在 MyASUS 進程內存裡，**重啟客戶端即完全恢復**，磁盤無痕；
+* 每次 App 換 PID 需要重新 attach，引擎會自動跟隨；
+* 目標 SN 必須是**沒被註冊過**且機型在活動名單內的序號 —— 這一條注入解決不了，是活動規則（一機一券、先註冊先得）。
+
+## 券類型與返回碼
+
+### 兩套接口，兩套碼表
+
+**A. 客戶端本地調用 `AsusApi.Api.Redeem.GoProValidate`**（舊腳本讀 `AsusApi_*.log` 的那條）：
+
+| Result | 含義 |
+|---|---|
+| 0 / 1 | 有資格，去 App 點領券 |
+| 2 | 無資格：序號已被註冊，或機型不在活動名單 |
+
+**B. REST `POST /api/Redemption/Event/ActivityList`**（協議探針走的那條）：
+
+| Result | 含義 |
+|---|---|
+| 1 | 有資格且未兌換，`Events` 裡帶 EventKey |
+| 11 | 這台 SN 不在活動名單（地區/機型不符） |
+| 23 | Invalid model —— 機型字符串不對 |
+| 25 | 後端忙 / 處理失敗，放慢再試 |
+
+EventKey 與檔位：
+
+| EventKey | 檔位 |
+|---|---|
+| `Gemini_AI_Pro` | Google AI Pro（5TB，US$19.99/月） |
+| `Google_AI_Plus` | Google AI Plus（400GB，US$4.99/月） |
+
+`RedeemState`：`1` = 可兌換；`2` / `3` = 已兌換、已請求或鎖定 —— 這時換帳號也沒用。
+HTTP `429` = `Member/Token` 限流，停 10–30 分鐘或換節點。
+
+## UI 自動化用到的控件
+
+`redeem` 流程靠 UI Automation，控件靠 AutomationId / Name 定位（MyASUS 4.0.82.0 實測）：
+
+| 控件 | 定位方式 | 用途 |
 |---|---|---|
-| G615LW / G615LR / G635LX / G815LW / G835LX … | 6 字符 | ✅ SN 與 model 全等長 |
-| FA608FP / FA608FM … | 7 字符 | ❌ model 要多 1 字符，回到變長問題 |
+| `RedeemItemButton` | AutomationId | 券上的「Redeem」按鈕 |
+| `CnTF` | AutomationId | Check Number 輸入框 |
+| `SubmitBtn` | AutomationId | 提交 |
+| `OKBtn` | AutomationId | 結果彈窗的確定 |
+| `User Center` | Name | 側欄導航 |
+| `Member exclusive coupons` | Name | 券頁 |
 
-合格名單裡 6 字符的 Pro 檔機型共 30 款：
+成功文案正則：`successful|Success!|Redeem code|redeem code|Congratulations|Open Google|Redemption complete`；
+失敗文案：`Redemption failed|backend|Error message|Please try again`。
+兌換成功後客戶端會把 Google 兌換鏈接放進剪貼板，想抓就讀 `Get-Clipboard`，存成 `activation_link_<SN>.txt`。
 
-```
-G614FH G614FM G614FP G614FR G614PH G614PM G614PP G614PR G614PW
-G615JH G615LH G615LM G615LP G615LR G615LW
-G635LR G635LW G635LX
-G814FM G814FP G814PH G814PM G814PP
-G815LM G815LP G815LR G815LW
-G835LR G835LW G835LX
-```
+## 常見坑
 
-找任意一台這些機型的真機序號（15 位），SN 與 model 一起等長注入即可。
-
-### 第三條路：根本不改內存
-
-日誌裡出現過帶序號的明文請求名：`gsmProductInfoBySys-T5NRKD030977209`，說明序號會拼進 URL。
-於是也可以走鏈路層：用 mihomo 的 `hosts:` 把該域名映射到 `127.0.0.1`（mihomo 是用戶級進程，不需要管理員），
-本地起 HTTPS 服務、用**用戶級根證書**簽發（`certutil -addstore -user Root` 就行），直接返回偽造 JSON ——
-序號長度隨便寫，根本不進 App 內存。代價是要復刻接口的 AES-GCM 加密與 RSA 公鑰封裝
-（`EncryptWithAesGcm`、`RsaPublicKeyPem`），工程量比注入大。
-
-### 腳本裡的那一行
-
-```python
-if target != real_sn and len(target) != len(real_sn):
-    log("⚠ 長度和本機序號不一致，內存注入只能等長覆蓋，這次跳過注入。")
-```
-
-這就是唯一的長度限制。把 model 也納入等長替換（`RULES` 裡加一條 `("G615LM", "G615LW")`）即可開通同長度機型。
+| 現象 | 原因 | 處理 |
+|---|---|---|
+| 券頁一直 no events | App 新建了 `UserCenterPluginModel`，SN 是空串 | 引擎持續校準 + App 裡重點一次券頁 |
+| `Result 11` | SN 不在名單 / 地區不對 | 換序號；確認地區 HK、語言繁中（香港） |
+| `Result 23` | 機型字符串不對 | `--model-override` 換成正確機型 |
+| `Result 25` | 後端忙 | 放慢、隔幾分鐘再試 |
+| HTTP 429 | `Member/Token` 按帳號限流 | 停 10–30 分鐘；UI 模式每兌換一次消耗一個 token，別連點 |
+| 注入後 App 閃退 | 老版本等長/改長度頭方案 | 用 v2 引擎；`clr.dll 0xc0000005` 是 CLR 崩潰，重啟即恢復 |
 
 ## 環境
 
 * Windows 10/11
 * Microsoft Store 版 MyASUS（測試版本 4.0.82.0，登入過一次）
 * Python 3.8+（源碼版）；打包版不需要
+* 協議探針額外需要 `requests`、`cryptography`
 * 能訪問 asus.com 的網路（香港節點更穩）
+
+## 協議層要用的密鑰
+
+`myasus_protocol.py` 需要 KVBox 混淆表與內嵌密文（`CommonValidate` / `MemberToken` / `ProductApi` 各一套）
+以及對應的 RSA 公鑰。這些常量在 ASUS 客戶端二進制裡，不在本倉庫：把它們填進 `kv_extract.json`，結構見 `kv_extract.example.json`。
+
+信封格式：`X-AST-Crypto-Version: 2`，body 為 `{Content, Data, Nonce, Tag, Timestamp}`，
+AES-GCM-128 加密內層 JSON，AES key 用 RSA-OAEP-SHA256 封裝。
 
 ## 活動與機型名單
 
 * 活動頁：https://www.asus.com/hk/content/asus-googleai/
 * 條款：https://www.asus.com/support/faq/1057238/
 * 合格機型名單（靜態 JSON，約 680 款）：https://dlcdnwebimgs.asus.com/files/media/202607/19800b40-fe82-4c4d-b0c7-96b2e9af5ff9/model.json
+* 活動內容 JWT：`https://dlcdnets.asus.com/pub/ASUS/APService/Notebook/Redemption/MyASUS/{EventKey}/Content.jwt`
+
+## 說明
+
+本專案只做本地查詢與自動化操作，不含任何激活、綁卡、訂閱動作；兌換到的鏈接需要你本人登入 Google 完成後續。
 
 ## License
 
