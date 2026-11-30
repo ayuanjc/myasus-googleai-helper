@@ -276,6 +276,10 @@ AES-GCM-128 加密內層 JSON，AES key 用 RSA-OAEP-SHA256 封裝。
 
 本專案只做本地查詢與自動化操作，不含任何激活、綁卡、訂閱動作；兌換到的鏈接需要你本人登入 Google 完成後續。
 
+## 友链
+
+- [LINUX DO](https://linux.do/)：开放的开发者社区，本项目在此发布与交流。
+
 ## License
 
 MIT
