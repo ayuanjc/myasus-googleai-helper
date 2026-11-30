@@ -52,7 +52,7 @@ import tempfile
 import threading
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 STOP_FILE = os.path.join(HERE, "redeem.stop")
 LOG_FILE = os.path.join(HERE, "redeem_worker.log")
 ENGINE = os.path.join(HERE, "device_inject.py")
@@ -75,7 +75,7 @@ Add-Type -AssemblyName UIAutomationTypes
 
 $AE = [System.Windows.Automation.AutomationElement]
 $SUCCESS_PAT = 'successful|Success!|Success |Redeem code|redeem code|Congratulations|Open Google|Redemption complete'
-$FAIL_PAT    = 'Redemption failed|backend|Error message|Please try again|發生錯誤|发生错误'
+$FAIL_PAT    = 'Redemption failed|backend|Error message|Please try again|伺服器發生問題|伺服器发生问题|無法兌換|无法兑换|錯誤訊息|错误讯息|稍後重試|稍后重试|已兌換|已兑换|已領取|已领取|發生錯誤|发生错误'
 
 function Log([string]$m) {
   Write-Output ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m)
@@ -211,7 +211,8 @@ while ($infinite -or $attempt -lt $maxAttempts) {
     $ok2 = By-Id $w 'OKBtn'
     if ($ok2) {
       $bad = @($names | Where-Object { $_ -match $FAIL_PAT })
-      $result = 'failed: ' + (($bad | Select-Object -First 3) -join ' | ')
+      if ($bad.Count -eq 0) { $bad = @($names | Where-Object { $_.Length -ge 4 } | Select-Object -First 6) }
+      $result = 'failed: ' + (($bad | Select-Object -First 6) -join ' | ')
       Hit $ok2
       Start-Sleep -Milliseconds 150
       break

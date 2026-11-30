@@ -26,12 +26,28 @@
 
 ### 方式一：打包版（免裝 Python）
 
-解壓 `MyASUS_GoogleAI_Helper.zip`，雙擊 `MyASUS_GoogleAI_DIR.exe`：
+解壓 `MyASUS_GoogleAI_Helper.zip`，裡面是兩個單文件 exe（首次啟動解包到 %TEMP%，慢一兩秒）：
+
+| exe | 作用 |
+|---|---|
+| `MyASUS_GoogleAI_DIR.exe` | 切地區 HK → 換序號/機型 → 導航到券頁 → 讀 Result |
+| `MyASUS_Redeem_Worker.exe` | 在券頁上循環點 Redeem、填 CN、抓激活鏈接 |
+
+一鍵助手，雙擊後照提示走：
 
 ```
 請輸入要用來查資格的 15 位序號（機器背面 / 包裝箱貼紙）
 直接回車 = 用本機序號（只切地區）
 ```
+
+兌換 worker（先在 App 裡停在「使用者中心 → 會員專屬優惠券」並登入）：
+
+```bash
+MyASUS_Redeem_Worker.exe --cn 4Y5F --sn T9NRCX05C44038B --no-engine --dry-run   # 先確認按鈕在
+MyASUS_Redeem_Worker.exe --cn 4Y5F --sn T9NRCX05C44038B --no-engine --attempts 1
+```
+
+> 打包版裡沒有 `device_inject.py`，所以 worker 的 `--sn` 只用來命名激活鏈接文件；要換序號請先用 `DIR.exe` 注入，或改用源碼版跑 worker（源碼版會自己起注入守護）。
 
 ### 方式二：源碼
 
